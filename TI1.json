@@ -81,11 +81,11 @@
       "category": "Кино"
     },
     {
-      "title": "Zona v.2.0.41",
-      "adress": "https://strannikmodz.me/apps/media/1072-zona.html",
+      "title": "Zona v.3.0.80",
+      "adress": "https://androidtvbox.ru/zona-android/",
       "description": "Неплохой онлайн-кинотеатр с возможностью поиска по каталогу фильмов и сериалов.",
-      "url": "https://github.com/rock4trade/TI1apps/releases/download/ti1-strannik-media-1072/ti1-strannik-media-1072.apk",
-      "app_review": "https://strannikmodz.me/uploads/posts/2021-08/1630413539_photo_2021-08-31_15-37-17.jpg",
+      "url": "PENDING_GITHUB_ACTIONS",
+      "app_review": "https://androidtvbox.ru/wp-content/uploads/zona-4.jpg",
       "category": "Кино"
     },
     {
@@ -217,10 +217,10 @@
       "category": "ТВ"
     },
     {
-      "title": "OTT Navigator (IPTV) v.1.6.8.2",
-      "adress": "https://strannikmodz.me/apps/media/169-ott-navigator-1603.html",
+      "title": "OTT Navigator (IPTV) v.1.7.5.2",
+      "adress": "https://androidtvbox.ru/ott-navigator/",
       "description": "Популярное, функциональное и удобное приложение для IPTV и не только. Картинка-в-картинке, трансляция и много другое. В модификации получен PREMIUM, удалена аналитика, заблокирована реклама.",
-      "url": "https://github.com/rock4trade/TI1apps/releases/download/ti1-strannik-media-169/ti1-strannik-media-169.apk",
+      "url": "PENDING_GITHUB_ACTIONS",
       "app_review": "https://androidtvbox.ru/wp-content/uploads/ottn-3.jpg",
       "category": "ТВ"
     },
