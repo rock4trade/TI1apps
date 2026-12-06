@@ -84,7 +84,7 @@
       "title": "Zona v.3.0.80",
       "adress": "https://androidtvbox.ru/zona-android/",
       "description": "Неплохой онлайн-кинотеатр с возможностью поиска по каталогу фильмов и сериалов.",
-      "url": "PENDING_GITHUB_ACTIONS",
+      "url": "https://github.com/rock4trade/TI1apps/releases/download/ti1-androidtvbox-ru-zona/ti1-androidtvbox-ru-zona.apk",
       "app_review": "https://androidtvbox.ru/wp-content/uploads/zona-4.jpg",
       "category": "Кино"
     },
@@ -220,7 +220,7 @@
       "title": "OTT Navigator (IPTV) v.1.7.5.2",
       "adress": "https://androidtvbox.ru/ott-navigator/",
       "description": "Популярное, функциональное и удобное приложение для IPTV и не только. Картинка-в-картинке, трансляция и много другое. В модификации получен PREMIUM, удалена аналитика, заблокирована реклама.",
-      "url": "PENDING_GITHUB_ACTIONS",
+      "url": "https://github.com/rock4trade/TI1apps/releases/download/ti1-androidtvbox-ru-ott-navigator-iptv/ti1-androidtvbox-ru-ott-navigator-iptv.apk",
       "app_review": "https://androidtvbox.ru/wp-content/uploads/ottn-3.jpg",
       "category": "ТВ"
     },
