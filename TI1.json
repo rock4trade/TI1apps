@@ -132,7 +132,7 @@
       "title": "Lumen App v.1.6.2",
       "adress": "https://androidtvbox.ru/lumen-app/",
       "description": "Неофициальное приложение для доступа к видеоконтенту с сайта rezka.ag от автора HDrezka App, с улучшенным и дополненным набором функций. Для получения актуального зеркала напишите письмо с любой темой и сообщением на mirror@hdrezka.ag, в ответ придет письмо с рабочим зеркалом, которое нужно добавить. По этому же адресу можно пройти регистрацию на сайте HDRezka для доступа к закладкам и истории просмотров. При отсутствии аккаунта отправьте произвольное письмо на mirror@hdrezka.org, чтобы получить персональные данные для входа. Стандартная регистрация на сайте недоступна.",
-      "url": "PENDING_GITHUB_ACTIONS",
+      "url": "https://github.com/rock4trade/TI1apps/releases/download/ti1-androidtvbox-ru-lumen-app/ti1-androidtvbox-ru-lumen-app.apk",
       "app_review": "https://androidtvbox.ru/wp-content/uploads/lumen-1.jpg",
       "category": "Кино"
     },
@@ -164,7 +164,7 @@
       "title": "Lampa v.1.14.0",
       "adress": "https://androidtvbox.ru/lampa-onlayn-kinoteatr-dlya-android-tv/",
       "description": "ТВ сервис для онлайн просмотра фильмов, сериалов, мультфильмов и другого контента из разных источников, в том числе и с торрентов. Преимущество данного приложения заключается в том, что оно не хранит файлы вашей в системе. Все данные, которые вы просматриваете, хранятся на серверах и не перегружают память устройства. В данном случае сервис выступает в качестве парсера ссылок, облегчая поиск и просмотр контента. Для онлайн просмотра контента из разных источников нужно добавить (прописать вручную) плагин: https://nb557.github.io/plugins/online_mod.js.  У кого «всё пропало», делаем следующее, должно помочь: Настройки > Безопасное соединение НЕТ (если стояло НЕТ, ставим ДА, перезагружаем устройство, потом ставим НЕТ). Если не помогает выше описаное: Настройки > Очистить КЭШ > Перезагрузить устройство.",
-      "url": "PENDING_GITHUB_ACTIONS",
+      "url": "https://github.com/rock4trade/TI1apps/releases/download/ti1-androidtvbox-ru-lampa/ti1-androidtvbox-ru-lampa.apk",
       "app_review": "https://androidtvbox.ru/wp-content/uploads/lampa-5.jpg",
       "category": "Кино"
     },
