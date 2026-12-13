@@ -225,6 +225,46 @@
       "category": "ТВ"
     },
     {
+      "title": "Lime HD TV (Лайм) v.1.12.24",
+      "adress": "https://github.com/rock4trade/TI1apps/releases/tag/ti1-strannik-LimeHD",
+      "description": "Приложение для трансляции более 330 телеканалов на современных приставках и Android TV. Оно дает доступ к широкому спектру мультимедиа: фильмам, сериалам, детским мультфильмам, новостям, развлекательным шоу, футбольным матчам и спортивным трансляциям в прямом эфире. Управление осуществляется привычным пультом.",
+      "url": "https://github.com/rock4trade/TI1apps/releases/download/ti1-strannik-LimeHD/ti1-strannik-LimeHD.apk",
+      "app_review": "https://static.rustore.ru/2025/12/20/66/apk/2063680550/content/SCREENSHOT/f2fd663f-a130-469c-8270-1d0fe69330d0.png",
+      "category": "ТВ"
+    },
+    {
+      "title": "Light HD TV (Лайт) v.5.2.1",
+      "adress": "https://github.com/rock4trade/TI1apps/releases/tag/ti1-strannik-LightHDTV",
+      "description": "Это облегчённый клон программы Lime HD TV, но без архива и платных каналов, также он включает встроенную простую телепрограмму только на текущий день.",
+      "url": "https://github.com/rock4trade/TI1apps/releases/download/ti1-strannik-LightHDTV/ti1-strannik-LightHDTV.apk",
+      "app_review": "https://static.rustore.ru/apk/2063488589/content/SCREENSHOT/80c1de63-1af4-4aa2-bbfc-7a9dcbfbb4e7.png",
+      "category": "ТВ"
+    },
+    {
+      "title": "TiviMate v.5.3.3",
+      "adress": "https://github.com/rock4trade/TI1apps/releases/tag/ti1-strannik-TiviMate",
+      "description": "Это новый IPTV/OTT плеер для медиа-приставок. Приложение оптимизировано для работы на Android TV и управления с пульта и не будет работать на смартфонах или планшетах. В PRO версии есть несколько дополнительных функций: поддержка нескольких плейлистов, управление Избранным, архивы и поиск, мультипросмотр и запись. А также настройка интервала обновления телегида, прозрачность и таймаут панелей. А ещё ручная сортировка каналов и включение последнего канала при запуске приложения.",
+      "url": "https://github.com/rock4trade/TI1apps/releases/download/ti1-strannik-TiviMate/ti1-strannik-TiviMate.apk",
+      "app_review": "https://4pda.to/forum/dl/post/14754597/Screenshot_1545110674.png",
+      "category": "ТВ"
+    },
+    {
+      "title": "Halva ATV Center v.2.8.253",
+      "adress": "https://github.com/rock4trade/TI1apps/releases/tag/ti1-strannik-HalvaATVCenter",
+      "description": "Это новый мультимедийный центр для просмотра ip-телевидения и не только.",
+      "url": "https://github.com/rock4trade/TI1apps/releases/download/ti1-strannik-HalvaATVCenter/ti1-strannik-HalvaATVCenter.apk",
+      "app_review": "https://4pda.to/s/PXtibfMptC9XGvk24z2ZuDz0jgjz177FCz0w1okz00z10gr6z2.png",
+      "category": "ТВ"
+    },
+    {
+      "title": "Halva ATV Center (Home) v.2.8.253",
+      "adress": "https://github.com/rock4trade/TI1apps/releases/tag/ti1-strannik-HalvaATVCenterHome",
+      "description": "Это новый мультимедийный центр для просмотра ip-телевидения и не только. Версия Home - с функцией лаунчера.",
+      "url": "https://github.com/rock4trade/TI1apps/releases/download/ti1-strannik-HalvaATVCenterHome/ti1-strannik-HalvaATVCenterHome.apk",
+      "app_review": "https://4pda.to/s/PXtibfMptC9XGvk24z2ZuDz0jgjz177FCz0w1okz00z10gr6z2.png",
+      "category": "ТВ"
+    },
+    {
       "title": "Televizo v.1.9.9.31",
       "adress": "https://androidtvbox.ru/televizo-pleer-dlya-prosmotra-ip-televideniya/",
       "description": "Знаменитый плеер IPTV плеер для просмотра прямых трансляций и архивов телепередач на Андроид устройствах.",
