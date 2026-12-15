@@ -148,7 +148,7 @@
       "title": "Prisma TV v.1.4.2",
       "adress": "https://androidtvbox.ru/prisma-tv/",
       "description": "Онлайн-кинотеатр с огромным выбором фильмов и сериалов, который постоянно обновляется и дополняется новыми релизами. Это изменённая версия приложения Lampa уже со всеми скриптами и онлайн возможностями.",
-      "url": "PENDING_GITHUB_ACTIONS",
+      "url": "https://github.com/rock4trade/TI1apps/releases/download/ti1-androidtvbox-ru-prisma-tv/ti1-androidtvbox-ru-prisma-tv.apk",
       "app_review": "https://androidtvbox.ru/wp-content/uploads/prisma-1.jpg",
       "category": "Кино"
     },
@@ -164,7 +164,7 @@
       "title": "Lampa v.1.14.1",
       "adress": "https://androidtvbox.ru/lampa-onlayn-kinoteatr-dlya-android-tv/",
       "description": "ТВ сервис для онлайн просмотра фильмов, сериалов, мультфильмов и другого контента из разных источников, в том числе и с торрентов. Преимущество данного приложения заключается в том, что оно не хранит файлы вашей в системе. Все данные, которые вы просматриваете, хранятся на серверах и не перегружают память устройства. В данном случае сервис выступает в качестве парсера ссылок, облегчая поиск и просмотр контента. Для онлайн просмотра контента из разных источников нужно добавить (прописать вручную) плагин: https://nb557.github.io/plugins/online_mod.js.  У кого «всё пропало», делаем следующее, должно помочь: Настройки > Безопасное соединение НЕТ (если стояло НЕТ, ставим ДА, перезагружаем устройство, потом ставим НЕТ). Если не помогает выше описаное: Настройки > Очистить КЭШ > Перезагрузить устройство.",
-      "url": "PENDING_GITHUB_ACTIONS",
+      "url": "https://github.com/rock4trade/TI1apps/releases/download/ti1-androidtvbox-ru-lampa/ti1-androidtvbox-ru-lampa.apk",
       "app_review": "https://androidtvbox.ru/wp-content/uploads/lampa-5.jpg",
       "category": "Кино"
     },
@@ -348,7 +348,7 @@
       "title": "Пилатес v.3.0.7",
       "adress": "https://strannikmodz.me/apps/health/1610-pilates.html",
       "description": "Каталог из пилатес-упражнений с готовыми программами. Возможно создавать собственные программы упражнений. К упражнениям прилагаются видео-инструкции. Ведётся дневник тренировок.",
-      "url": "PENDING_GITHUB_ACTIONS",
+      "url": "https://github.com/rock4trade/TI1apps/releases/download/ti1-strannik-health-1610/ti1-strannik-health-1610.apk",
       "app_review": "https://strannikmodz.me/uploads/posts/2023-02/1676623111_photo_2023-02-17_11-37-39.jpg",
       "category": "Спорт"
     },
