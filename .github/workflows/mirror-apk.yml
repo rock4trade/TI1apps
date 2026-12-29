@@ -70,11 +70,14 @@ jobs:
             exit 0
           fi
           
-          # package_name, version_code, version_name
+          # === ИСПРАВЛЕННЫЙ ПАРСИНГ: используем awk вместо sed для надежности ===
           PACKAGE_LINE=$(echo "$APK_DUMP" | grep "^package:" | head -n 1)
-          PACKAGE_NAME=$(echo "$PACKAGE_LINE" | sed -n "s/.*name='\([^']*\)'.*/\1/p")
-          VERSION_CODE=$(echo "$PACKAGE_LINE" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
-          VERSION_NAME=$(echo "$PACKAGE_LINE" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          echo "🔍 Отладка package line: $PACKAGE_LINE"
+          
+          # awk надёжнее: разделяем по name=' и берём первое значение до '
+          PACKAGE_NAME=$(echo "$PACKAGE_LINE" | awk -F"name='" '{print $2}' | awk -F"'" '{print $1}')
+          VERSION_CODE=$(echo "$PACKAGE_LINE" | awk -F"versionCode='" '{print $2}' | awk -F"'" '{print $1}')
+          VERSION_NAME=$(echo "$PACKAGE_LINE" | awk -F"versionName='" '{print $2}' | awk -F"'" '{print $1}')
           
           # min_sdk и target_sdk
           MIN_SDK=$(echo "$APK_DUMP" | grep "sdkVersion:" | head -n 1 | sed "s/sdkVersion:'\([^']*\)'/\1/")
@@ -90,8 +93,25 @@ jobs:
             APP_LABEL="${{ github.event.client_payload.appName }}"
           fi
           
-          # Иконка: берём самое большое разрешение (только растровые форматы)
-          ICON_PATH=$(echo "$APK_DUMP" | grep "application-icon-" | grep -E "'[^']*\.(png|webp|jpg)'" | sort -t'-' -k3 -nr | head -n 1 | sed "s/.*'\([^']*\)'.*/\1/")
+          # === ИСПРАВЛЕННЫЙ ПОИСК ИКОНКИ: убираем фильтр по расширениям ===
+          echo "=== Поиск иконок ==="
+          ALL_ICONS=$(echo "$APK_DUMP" | grep "application-icon-" || echo "")
+          if [ -n "$ALL_ICONS" ]; then
+            echo "Найденные иконки:"
+            echo "$ALL_ICONS"
+            # Берём самую большую (сортируем по числу после "icon-")
+            ICON_PATH=$(echo "$ALL_ICONS" | sort -t'-' -k3 -nr | head -n 1 | sed "s/.*'\([^']*\)'.*/\1/")
+          fi
+          
+          # === FALLBACK: если aapt не нашёл иконку, ищем через unzip ===
+          if [ -z "$ICON_PATH" ]; then
+            echo "⚠️ aapt не нашёл иконок, пробуем через unzip..."
+            # Ищем иконки с типичными именами (ic_launcher, app_icon и т.д.)
+            ICON_PATH=$(unzip -l temp.apk 2>/dev/null | grep -iE "(ic_launcher|app_icon|icon)\.(png|webp|jpg|jpeg)" | sort -k4 | tail -n 1 | awk '{print $4}')
+            if [ -n "$ICON_PATH" ]; then
+              echo "✅ Найдена через unzip: $ICON_PATH"
+            fi
+          fi
           
           echo "📦 package_name: $PACKAGE_NAME"
           echo "📦 version_code: $VERSION_CODE"
@@ -122,6 +142,10 @@ jobs:
           
           if [ -n "$ICON_PATH" ]; then
             ICON_EXT="${ICON_PATH##*.}"
+            # Если расширение не похоже на изображение, предполагаем png
+            if [ "$ICON_EXT" != "png" ] && [ "$ICON_EXT" != "webp" ] && [ "$ICON_EXT" != "jpg" ] && [ "$ICON_EXT" != "jpeg" ]; then
+              ICON_EXT="png"
+            fi
             ICON_FILENAME="icon_extracted.${ICON_EXT}"
             echo "Извлекаем иконку: $ICON_PATH (формат: $ICON_EXT)"
             unzip -p temp.apk "$ICON_PATH" > "$ICON_FILENAME" 2>/dev/null || true
@@ -136,7 +160,7 @@ jobs:
               ICON_FILENAME=""
             fi
           else
-            echo "⚠️ Путь к иконке не найден в манифесте"
+            echo "⚠️ Путь к иконке не найден в APK"
           fi
           
           echo "icon_extracted=$ICON_EXTRACTED" >> $GITHUB_OUTPUT
@@ -166,23 +190,19 @@ jobs:
       - name: Upload Icon to Release
         if: steps.extract_icon.outputs.icon_extracted == 'true'
         run: |
-          # Получаем имя и расширение
           APK_NAME="${{ github.event.client_payload.assetName }}"
           ICON_EXT="${{ steps.extract_icon.outputs.icon_ext }}"
           ICON_FILENAME="${{ steps.extract_icon.outputs.icon_filename }}"
           
-          # Формируем имя иконки через чистый bash (без ошибок синтаксиса)
           BASE_NAME="${APK_NAME%.apk}"
           ICON_ASSET_NAME="${BASE_NAME}-icon.${ICON_EXT}"
           
-          # Переименовываем и загружаем
           mv "$ICON_FILENAME" "$ICON_ASSET_NAME"
           
           gh release upload ${{ github.event.client_payload.tag }} "$ICON_ASSET_NAME" \
             --repo ${{ github.repository }} \
             --clobber
           
-          # Сохраняем для следующих шагов
           echo "ICON_ASSET_NAME=$ICON_ASSET_NAME" >> $GITHUB_ENV
           echo "ICON_URL=https://github.com/${{ github.repository }}/releases/download/${{ github.event.client_payload.tag }}/$ICON_ASSET_NAME" >> $GITHUB_ENV
           
@@ -192,13 +212,12 @@ jobs:
 
       - name: Update Release description with metadata
         run: |
-          # URL иконки (пустой, если иконка не была загружена)
           ICON_URL="${ICON_URL:-}"
           
           if [ -n "$ICON_URL" ]; then
             ICON_DISPLAY="![Иконка]($ICON_URL)"
           else
-            ICON_DISPLAY="Не извлечена"
+            ICON_DISPLAY="Не извлечена (адаптивная/векторная иконка)"
           fi
           
           cat > release_body.md << EOF
