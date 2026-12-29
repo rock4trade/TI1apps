@@ -132,7 +132,7 @@
       "title": "Lumen App v.2.0.0",
       "adress": "https://androidtvbox.ru/lumen-app/",
       "description": "Неофициальное приложение для доступа к видеоконтенту с сайта rezka.ag от автора HDrezka App, с улучшенным и дополненным набором функций. Для получения актуального зеркала напишите письмо с любой темой и сообщением на mirror@hdrezka.ag, в ответ придет письмо с рабочим зеркалом, которое нужно добавить. По этому же адресу можно пройти регистрацию на сайте HDRezka для доступа к закладкам и истории просмотров. При отсутствии аккаунта отправьте произвольное письмо на mirror@hdrezka.org, чтобы получить персональные данные для входа. Стандартная регистрация на сайте недоступна.",
-      "url": "PENDING_GITHUB_ACTIONS",
+      "url": "https://github.com/rock4trade/TI1apps/releases/download/ti1-androidtvbox-ru-lumen-app/ti1-androidtvbox-ru-lumen-app.apk",
       "app_review": "https://androidtvbox.ru/wp-content/uploads/lumen-1.jpg",
       "category": "Кино"
     },
