@@ -81,17 +81,17 @@ jobs:
           TARGET_SDK=$(echo "$APK_DUMP" | grep "targetSdkVersion:" | head -n 1 | sed "s/targetSdkVersion:'\([^']*\)'/\1/")
           
           # ABI (архитектуры)
-          ABI=$(echo "$APK_DUMP" | grep "native-code:" | head -n 1 | sed "s/native-code: //" | tr -d "'" | tr ' ' ',' || echo "")
+          ABI=$(echo "$APK_DUMP" | grep "native-code:" | head -n 1 | sed "s/native-code: //" | tr -d "'" | tr ' ' ',' || true)
           if [ -z "$ABI" ]; then ABI="universal"; fi
           
-          # Название приложения (application-label)
+          # Название приложения из манифеста
           APP_LABEL=$(echo "$APK_DUMP" | grep "application-label:" | head -n 1 | sed "s/application-label:'\([^']*\)'/\1/")
           if [ -z "$APP_LABEL" ]; then
             APP_LABEL="${{ github.event.client_payload.appName }}"
           fi
           
-          # Иконка: берём самое большое разрешение (сортировка по числу в конце имени)
-          ICON_PATH=$(echo "$APK_DUMP" | grep "application-icon-" | sort -t'-' -k3 -nr | head -n 1 | sed "s/.*'\([^']*\)'.*/\1/")
+          # Иконка: берём самое большое разрешение (только растровые форматы)
+          ICON_PATH=$(echo "$APK_DUMP" | grep "application-icon-" | grep -E "'[^']*\.(png|webp|jpg)'" | sort -t'-' -k3 -nr | head -n 1 | sed "s/.*'\([^']*\)'.*/\1/")
           
           echo "📦 package_name: $PACKAGE_NAME"
           echo "📦 version_code: $VERSION_CODE"
@@ -117,24 +117,31 @@ jobs:
         run: |
           ICON_PATH="${{ steps.apk_info.outputs.icon_path }}"
           ICON_EXTRACTED=false
+          ICON_EXT="png"
+          ICON_FILENAME=""
           
           if [ -n "$ICON_PATH" ]; then
-            echo "Извлекаем иконку: $ICON_PATH"
-            unzip -p temp.apk "$ICON_PATH" > icon_extracted.png 2>/dev/null || true
+            ICON_EXT="${ICON_PATH##*.}"
+            ICON_FILENAME="icon_extracted.${ICON_EXT}"
+            echo "Извлекаем иконку: $ICON_PATH (формат: $ICON_EXT)"
+            unzip -p temp.apk "$ICON_PATH" > "$ICON_FILENAME" 2>/dev/null || true
             
-            if [ -s icon_extracted.png ]; then
+            if [ -s "$ICON_FILENAME" ]; then
               ICON_EXTRACTED=true
-              ICON_SIZE=$(stat -c%s "icon_extracted.png" 2>/dev/null || stat -f%z "icon_extracted.png")
+              ICON_SIZE=$(stat -c%s "$ICON_FILENAME" 2>/dev/null || stat -f%z "$ICON_FILENAME")
               echo "✅ Иконка извлечена ($ICON_SIZE байт)"
             else
               echo "⚠️ Не удалось извлечь иконку"
-              rm -f icon_extracted.png
+              rm -f "$ICON_FILENAME"
+              ICON_FILENAME=""
             fi
           else
             echo "⚠️ Путь к иконке не найден в манифесте"
           fi
           
           echo "icon_extracted=$ICON_EXTRACTED" >> $GITHUB_OUTPUT
+          echo "icon_ext=$ICON_EXT" >> $GITHUB_OUTPUT
+          echo "icon_filename=$ICON_FILENAME" >> $GITHUB_OUTPUT
 
       - name: Check if Release exists, create if not
         run: |
@@ -159,92 +166,85 @@ jobs:
       - name: Upload Icon to Release
         if: steps.extract_icon.outputs.icon_extracted == 'true'
         run: |
-          # Формируем имя иконки: {tag}-icon.png
-          ICON_ASSET_NAME="${{ github.event.client_payload.assetName%.apk }}-icon.png"
-          mv icon_extracted.png "$ICON_ASSET_NAME"
+          # Получаем имя и расширение
+          APK_NAME="${{ github.event.client_payload.assetName }}"
+          ICON_EXT="${{ steps.extract_icon.outputs.icon_ext }}"
+          ICON_FILENAME="${{ steps.extract_icon.outputs.icon_filename }}"
+          
+          # Формируем имя иконки через чистый bash (без ошибок синтаксиса)
+          BASE_NAME="${APK_NAME%.apk}"
+          ICON_ASSET_NAME="${BASE_NAME}-icon.${ICON_EXT}"
+          
+          # Переименовываем и загружаем
+          mv "$ICON_FILENAME" "$ICON_ASSET_NAME"
           
           gh release upload ${{ github.event.client_payload.tag }} "$ICON_ASSET_NAME" \
             --repo ${{ github.repository }} \
             --clobber
           
+          # Сохраняем для следующих шагов
           echo "ICON_ASSET_NAME=$ICON_ASSET_NAME" >> $GITHUB_ENV
           echo "ICON_URL=https://github.com/${{ github.repository }}/releases/download/${{ github.event.client_payload.tag }}/$ICON_ASSET_NAME" >> $GITHUB_ENV
+          
+          echo "✅ Иконка загружена: $ICON_ASSET_NAME"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Update Release description with metadata
         run: |
-          # URL иконки (если она была загружена)
+          # URL иконки (пустой, если иконка не была загружена)
           ICON_URL="${ICON_URL:-}"
           
-          # Используем EOF с одинарным кавычками, чтобы не было проблем с символами
-          cat > release_body.md << 'ENDOFBODY'
-          Автоматическое зеркало APK: APP_NAME_PLACEHOLDER
-          **Версия:** VERSION_PLACEHOLDER
-          **Дата обновления:** DATE_PLACEHOLDER
-          **Исходная страница:** SOURCE_PAGE_PLACEHOLDER
+          if [ -n "$ICON_URL" ]; then
+            ICON_DISPLAY="![Иконка]($ICON_URL)"
+          else
+            ICON_DISPLAY="Не извлечена"
+          fi
+          
+          cat > release_body.md << EOF
+          Автоматическое зеркало APK: ${{ github.event.client_payload.appName }}
+          
+          **Версия:** ${{ github.event.client_payload.version }}
+          **Дата обновления:** ${{ github.event.client_payload.date }}
+          **Исходная страница:** ${{ github.event.client_payload.sourcePageUrl }}
           
           ## 📋 Технические характеристики
-          - **Package name:** `PACKAGE_NAME_PLACEHOLDER`
-          - **Version name:** `VERSION_NAME_PLACEHOLDER`
-          - **Version code:** `VERSION_CODE_PLACEHOLDER`
-          - **Min SDK:** `MIN_SDK_PLACEHOLDER`
-          - **Target SDK:** `TARGET_SDK_PLACEHOLDER`
-          - **Архитектуры (ABI):** `ABI_PLACEHOLDER`
-          - **Размер файла:** `FILE_SIZE_PLACEHOLDER`
-          - **Иконка:** ICON_URL_PLACEHOLDER
+          - **Название приложения:** \`${{ steps.apk_info.outputs.app_label }}\`
+          - **Package name:** \`${{ steps.apk_info.outputs.package_name }}\`
+          - **Version name:** \`${{ steps.apk_info.outputs.version_name }}\`
+          - **Version code:** \`${{ steps.apk_info.outputs.version_code }}\`
+          - **Min SDK:** \`${{ steps.apk_info.outputs.min_sdk }}\`
+          - **Target SDK:** \`${{ steps.apk_info.outputs.target_sdk }}\`
+          - **Архитектуры (ABI):** \`${{ steps.apk_info.outputs.abi }}\`
+          - **Размер файла:** \`${{ env.FILE_SIZE_HR }}\` (${{ env.FILE_SIZE_BYTES }} байт)
+          
+          ## 🎨 Иконка
+          $ICON_DISPLAY
           
           ---
           <details>
           <summary>🤖 Машинно-читаемые метаданные (JSON)</summary>
           
-          ```json
+          \`\`\`json
           {
-            "package_name": "PACKAGE_NAME_PLACEHOLDER",
-            "version_code": "VERSION_CODE_PLACEHOLDER",
-            "version_name": "VERSION_NAME_PLACEHOLDER",
-            "min_sdk": "MIN_SDK_PLACEHOLDER",
-            "target_sdk": "TARGET_SDK_PLACEHOLDER",
-            "abi": "ABI_PLACEHOLDER",
-            "app_label": "APP_LABEL_PLACEHOLDER",
-            "file_size": "FILE_SIZE_PLACEHOLDER",
-            "file_size_bytes": "FILE_SIZE_BYTES_PLACEHOLDER",
-            "icon_url": "ICON_URL_PLACEHOLDER",
-            "source_page": "SOURCE_PAGE_PLACEHOLDER",
-            "mirror_date": "DATE_PLACEHOLDER"
+            "package_name": "${{ steps.apk_info.outputs.package_name }}",
+            "version_code": "${{ steps.apk_info.outputs.version_code }}",
+            "version_name": "${{ steps.apk_info.outputs.version_name }}",
+            "min_sdk": "${{ steps.apk_info.outputs.min_sdk }}",
+            "target_sdk": "${{ steps.apk_info.outputs.target_sdk }}",
+            "abi": "${{ steps.apk_info.outputs.abi }}",
+            "app_label": "${{ steps.apk_info.outputs.app_label }}",
+            "file_size": "${{ env.FILE_SIZE_HR }}",
+            "file_size_bytes": "${{ env.FILE_SIZE_BYTES }}",
+            "icon_url": "$ICON_URL",
+            "source_page": "${{ github.event.client_payload.sourcePageUrl }}",
+            "mirror_date": "${{ github.event.client_payload.date }}"
           }
-          ```
+          \`\`\`
           
           </details>
-          ENDOFBODY
+          EOF
           
-          # Формируем текст для иконки
-          if [ -n "$ICON_URL" ]; then
-            ICON_TEXT="![icon]($ICON_URL)"
-          else
-            ICON_TEXT="Не извлечена"
-          fi
-          
-          # Подставляем плейсхолдеры реальными значениями
-          sed -i "s|APP_NAME_PLACEHOLDER|${{ github.event.client_payload.appName }}|g" release_body.md
-          sed -i "s|VERSION_PLACEHOLDER|${{ github.event.client_payload.version }}|g" release_body.md
-          sed -i "s|DATE_PLACEHOLDER|${{ github.event.client_payload.date }}|g" release_body.md
-          sed -i "s|SOURCE_PAGE_PLACEHOLDER|${{ github.event.client_payload.sourcePageUrl }}|g" release_body.md
-          sed -i "s|PACKAGE_NAME_PLACEHOLDER|${{ steps.apk_info.outputs.package_name }}|g" release_body.md
-          sed -i "s|VERSION_NAME_PLACEHOLDER|${{ steps.apk_info.outputs.version_name }}|g" release_body.md
-          sed -i "s|VERSION_CODE_PLACEHOLDER|${{ steps.apk_info.outputs.version_code }}|g" release_body.md
-          sed -i "s|MIN_SDK_PLACEHOLDER|${{ steps.apk_info.outputs.min_sdk }}|g" release_body.md
-          sed -i "s|TARGET_SDK_PLACEHOLDER|${{ steps.apk_info.outputs.target_sdk }}|g" release_body.md
-          sed -i "s|ABI_PLACEHOLDER|${{ steps.apk_info.outputs.abi }}|g" release_body.md
-          sed -i "s|APP_LABEL_PLACEHOLDER|${{ steps.apk_info.outputs.app_label }}|g" release_body.md
-          sed -i "s|FILE_SIZE_PLACEHOLDER|${{ env.FILE_SIZE_HR }}|g" release_body.md
-          sed -i "s|FILE_SIZE_BYTES_PLACEHOLDER|${{ env.FILE_SIZE_BYTES }}|g" release_body.md
-          sed -i "s|ICON_URL_PLACEHOLDER|$ICON_TEXT|g" release_body.md
-          
-          # Убираем лишние отступы
-          sed -i 's/^          //' release_body.md
-          
-          # Обновляем описание релиза
           gh release edit ${{ github.event.client_payload.tag }} \
             --repo ${{ github.repository }} \
             --notes-file release_body.md
@@ -260,6 +260,6 @@ jobs:
           echo "🏷️  Тег: ${{ github.event.client_payload.tag }}"
           echo "📦 Package: ${{ steps.apk_info.outputs.package_name }}"
           echo "🔢 Version: ${{ steps.apk_info.outputs.version_name }} (code: ${{ steps.apk_info.outputs.version_code }})"
-          echo "🎨 Иконка: ${{ steps.extract_icon.outputs.icon_extracted }}"
+          echo "🎨 Иконка загружена: ${{ steps.extract_icon.outputs.icon_extracted }}"
           echo "📏 Размер: ${{ env.FILE_SIZE_HR }}"
           echo "========================================"
