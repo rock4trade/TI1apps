@@ -7,7 +7,7 @@ on:
 jobs:
   mirror:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: write
 
@@ -28,53 +28,136 @@ jobs:
           echo "✅ aapt установлен: $(aapt version | head -n 1)"
 
       # ============================================================
-      # 3. Скачивание APK (20 мин на попытку, 4 попытки, анти-залипание)
+      # 3. Скачивание APK С ДОКАЧКОЙ (прогресс не теряется)
       # ============================================================
-      - name: Download APK
+      - name: Download APK (resume)
         env:
           APK_URL: ${{ github.event.client_payload.url }}
           SOURCE_PAGE: ${{ github.event.client_payload.sourcePageUrl }}
         run: |
-          echo "Скачиваем: $APK_URL"
-          echo "Referer:   $SOURCE_PAGE"
-
+          set +e
           UA="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
+          echo "URL:     $APK_URL"
+          echo "Referer: $SOURCE_PAGE"
+
+          # --- HEAD: ожидаемый размер и поддержка Range ---
+          HDR=$(curl -sIL -A "$UA" -e "$SOURCE_PAGE" --connect-timeout 20 --max-time 60 "$APK_URL" | tr -d '\r')
+          EXPECTED=$(printf '%s\n' "$HDR" | awk 'tolower($1)=="content-length:"{v=$2} END{print v+0}')
+          RANGES=$(printf '%s\n' "$HDR" | grep -ci '^accept-ranges: *bytes')
+
+          if [ "$RANGES" -gt 0 ]; then CAN_RESUME=yes; else CAN_RESUME=unknown; fi
+          echo "Ожидаемый размер: ${EXPECTED} байт (0 = неизвестен)"
+          echo "Поддержка докачки: $CAN_RESUME"
+          echo ""
+
+          DEADLINE=$((SECONDS + 3000))   # общий бюджет 50 минут
+          ATTEMPT=0
           OK=false
 
-          for i in 1 2 3 4; do
-            echo "── Попытка $i ──"
-            # --speed-limit/--speed-time: если скорость < 1 КБ/с дольше 90 сек — обрыв и рестарт
-            curl -L --retry 2 --retry-delay 5 \
-              --connect-timeout 30 --max-time 1200 \
-              --speed-limit 1024 --speed-time 90 \
-              -A "$UA" -e "$SOURCE_PAGE" \
-              -o temp.apk "$APK_URL" || true
+          while [ $SECONDS -lt $DEADLINE ]; do
+            ATTEMPT=$((ATTEMPT + 1))
 
-            # Проверяем, что это ZIP (APK), а не HTML-страница ошибки
-            if [ -s temp.apk ] && [ "$(head -c 2 temp.apk)" = "PK" ]; then
-              OK=true
-              break
+            # Уже целый архив?
+            if [ -s temp.apk ] && unzip -t temp.apk >/dev/null 2>&1; then
+              OK=true; break
             fi
 
-            echo "⚠️ Файл не скачан или не является APK. Пауза 10 сек..."
-            rm -f temp.apk
-            sleep 10
+            HAVE=0
+            [ -f temp.apk ] && HAVE=$(stat -c%s temp.apk)
+
+            # Размер совпал с Content-Length — принимаем
+            if [ "$EXPECTED" -gt 0 ] && [ "$HAVE" -eq "$EXPECTED" ] && [ "$HAVE" -gt 0 ]; then
+              echo "ℹ️ Размер совпадает с Content-Length — принимаем файл"
+              OK=true; break
+            fi
+
+            # В файле не ZIP (HTML-страница ошибки) — сброс
+            if [ "$HAVE" -gt 0 ] && [ "$(head -c 2 temp.apk)" != "PK" ]; then
+              echo "⚠️ В файле не ZIP — сбрасываем"
+              rm -f temp.apk; HAVE=0
+            fi
+
+            # Файл больше ожидаемого — битый, сброс
+            if [ "$EXPECTED" -gt 0 ] && [ "$HAVE" -gt "$EXPECTED" ]; then
+              echo "⚠️ Файл больше ожидаемого — сбрасываем"
+              rm -f temp.apk; HAVE=0
+            fi
+
+            if [ "$HAVE" -gt 0 ] && [ "$CAN_RESUME" != "no" ]; then
+              echo "── Попытка $ATTEMPT: ДОКАЧКА с $HAVE байт ──"
+              CODE=$(curl -sS -L --fail -C - \
+                --connect-timeout 30 --max-time 600 \
+                --speed-limit 5120 --speed-time 60 \
+                -A "$UA" -e "$SOURCE_PAGE" \
+                -w '%{http_code}' -o temp.apk "$APK_URL" 2>curl_err.txt)
+            else
+              echo "── Попытка $ATTEMPT: с начала ──"
+              CODE=$(curl -sS -L --fail \
+                --connect-timeout 30 --max-time 600 \
+                --speed-limit 5120 --speed-time 60 \
+                -A "$UA" -e "$SOURCE_PAGE" \
+                -w '%{http_code}' -o temp.apk "$APK_URL" 2>curl_err.txt)
+            fi
+            RC=$?
+
+            NOW=0
+            [ -f temp.apk ] && NOW=$(stat -c%s temp.apk)
+            echo "   rc=$RC http=$CODE | в файле: $NOW байт"
+            [ -s curl_err.txt ] && sed 's/^/   curl: /' curl_err.txt
+
+            # Полная проверка целостности ZIP
+            if [ -s temp.apk ] && unzip -t temp.apk >/dev/null 2>&1; then
+              OK=true; break
+            fi
+
+            # Сервер не умеет byte ranges — только заново
+            if [ "$RC" -eq 33 ]; then
+              echo "   ↻ Сервер не поддерживает докачку — начинаем с нуля"
+              CAN_RESUME=no
+              rm -f temp.apk
+              continue
+            fi
+
+            # 416 Range Not Satisfiable — файл полный либо битый
+            if [ "$CODE" = "416" ]; then
+              echo "   ↻ 416 — сбрасываем файл"
+              rm -f temp.apk
+              continue
+            fi
+
+            # Остальные HTTP-ошибки (403/404/5xx)
+            if [ "$RC" -eq 22 ]; then
+              echo "   ⏸ HTTP $CODE — пауза 10 с"
+              sleep 10
+              continue
+            fi
+
+            # Обрыв/таймаут — прогресс СОХРАНЁН, докачиваем
+            if [ "$NOW" -gt "$HAVE" ]; then
+              echo "   ↑ Прогресс +$((NOW - HAVE)) байт, продолжаем"
+              sleep 3
+            else
+              echo "   ⏸ Прогресса нет — пауза 10 с"
+              sleep 10
+            fi
           done
 
-          if [ "$OK" != "true" ]; then
-            echo "❌ Не удалось скачать APK после 4 попыток"
+          if [ "$OK" != true ]; then
+            echo "❌ APK не скачан целиком за отведённое время (попыток: $ATTEMPT)"
             exit 1
           fi
 
           FILE_SIZE_BYTES=$(stat -c%s temp.apk)
           FILE_SIZE_HR=$(ls -lh temp.apk | awk '{print $5}')
-          echo "✅ Скачано: $FILE_SIZE_HR ($FILE_SIZE_BYTES байт)"
+          echo ""
+          echo "✅ Скачано и проверено: $FILE_SIZE_HR ($FILE_SIZE_BYTES байт), попыток: $ATTEMPT"
 
           echo "FILE_SIZE_BYTES=$FILE_SIZE_BYTES" >> "$GITHUB_ENV"
           echo "FILE_SIZE_HR=$FILE_SIZE_HR" >> "$GITHUB_ENV"
 
       # ============================================================
-      # 4. Метаданные + умный поиск иконки
+      # 4. Метаданные + поиск иконки
       # ============================================================
       - name: Extract APK metadata
         id: apk_info
@@ -99,7 +182,6 @@ jobs:
             exit 0
           fi
 
-          # --- Основные поля ---
           PACKAGE_LINE=$(printf '%s\n' "$APK_DUMP" | grep '^package:' | head -n1)
           PACKAGE_NAME=$(printf '%s' "$PACKAGE_LINE" | awk -F"name='" '{print $2}' | awk -F"'" '{print $1}')
           VERSION_CODE=$(printf '%s' "$PACKAGE_LINE" | awk -F"versionCode='" '{print $2}' | awk -F"'" '{print $1}')
@@ -112,7 +194,6 @@ jobs:
                 | sed 's/^native-code://' | tr -d "'" | sed 's/^ *//; s/ *$//' | tr -s ' ' ',')
           [ -z "$ABI" ] && ABI="universal"
 
-          # Название: берём всю строку между первой и последней кавычкой (апострофы внутри не ломают)
           LABEL_LINE=$(printf '%s\n' "$APK_DUMP" | grep -E '^application-label(-[A-Za-z-]+)?:' | head -n1)
           APP_LABEL=$(printf '%s' "$LABEL_LINE" | sed 's/^application-label[^:]*://' | sed "s/^'//; s/'$//")
           [ -z "$APP_LABEL" ] && APP_LABEL="$FALLBACK_LABEL"
@@ -122,17 +203,14 @@ jobs:
           [ -z "$MIN_SDK" ] && MIN_SDK="0"
           [ -z "$TARGET_SDK" ] && TARGET_SDK="0"
 
-          # --- Поиск иконки: 6 стратегий от самой надёжной к запасной ---
           ICON_PATH=""
 
-          # Вспомогательная функция: самый крупный файл по маске
           pick_largest() {
             unzip -l temp.apk 2>/dev/null | grep -iE "$1" | grep -v 'anydpi' \
               | sort -k1 -nr | head -n1 | awk '{print $NF}'
           }
 
-          # 1) application: icon='res/...' — путь из манифеста.
-          #    Единственный способ для Flutter/обфусцированных ресурсов (LocalSend)
+          # [1] Путь из манифеста — работает и для обфусцированных ресурсов (Flutter/LocalSend)
           APP_ICON=$(printf '%s\n' "$APK_DUMP" | grep '^application:' | head -n1 \
                      | sed -n "s/.*[[:space:]]icon='\([^']*\)'.*/\1/p")
           if [ -n "$APP_ICON" ] && [[ "$APP_ICON" != *.xml ]] && [[ "$APP_ICON" != *anydpi* ]]; then
@@ -140,7 +218,7 @@ jobs:
             echo "✅ [1] Иконка из манифеста: $ICON_PATH"
           fi
 
-          # 2) application-icon-<dpi> — максимальная плотность, без XML
+          # [2] application-icon-<dpi>, максимальная плотность, без XML
           if [ -z "$ICON_PATH" ]; then
             DENSITY_ICON=$(printf '%s\n' "$APK_DUMP" | grep '^application-icon-' \
               | grep -v '\.xml' | grep -v 'anydpi' \
@@ -152,25 +230,25 @@ jobs:
             fi
           fi
 
-          # 3) Обычный ic_launcher в mipmap
+          # [3] ic_launcher в mipmap
           if [ -z "$ICON_PATH" ]; then
             P=$(pick_largest 'res/mipmap-[^/]+/ic_launcher\.(png|webp|jpg|jpeg)$')
             if [ -n "$P" ]; then ICON_PATH="$P"; echo "✅ [3] ic_launcher: $ICON_PATH"; fi
           fi
 
-          # 4) Круглый ic_launcher_round
+          # [4] ic_launcher_round
           if [ -z "$ICON_PATH" ]; then
             P=$(pick_largest 'res/mipmap-[^/]+/ic_launcher_round\.(png|webp|jpg|jpeg)$')
             if [ -n "$P" ]; then ICON_PATH="$P"; echo "✅ [4] ic_launcher_round: $ICON_PATH"; fi
           fi
 
-          # 5) Foreground адаптивной иконки
+          # [5] foreground адаптивной иконки
           if [ -z "$ICON_PATH" ]; then
             P=$(pick_largest 'res/[^/]+/ic_launcher_foreground\.(png|webp)$')
             if [ -n "$P" ]; then ICON_PATH="$P"; echo "✅ [5] foreground: $ICON_PATH"; fi
           fi
 
-          # 6) Запасной: только icon/logo/launcher, с исключением мусора
+          # [6] fallback: только icon/logo/launcher, без кнопок и плееров
           if [ -z "$ICON_PATH" ]; then
             P=$(unzip -l temp.apk 2>/dev/null \
               | grep -iE 'res/(mipmap|drawable)[^/]*/[^/]*(icon|logo|launcher)[^/]*\.(png|webp|jpg)$' \
@@ -180,7 +258,7 @@ jobs:
             if [ -n "$P" ]; then ICON_PATH="$P"; echo "✅ [6] fallback: $ICON_PATH"; fi
           fi
 
-          [ -z "$ICON_PATH" ] && echo "❌ Растровая иконка не найдена (только векторная/адаптивная)"
+          [ -z "$ICON_PATH" ] && echo "❌ Растровая иконка не найдена"
 
           echo "📦 package_name: $PACKAGE_NAME"
           echo "📦 version: $VERSION_NAME (code $VERSION_CODE)"
@@ -201,7 +279,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       # ============================================================
-      # 5. Извлечение иконки из APK
+      # 5. Извлечение иконки
       # ============================================================
       - name: Extract icon from APK
         id: extract_icon
@@ -217,8 +295,7 @@ jobs:
           elif [[ "$ICON_PATH" == *.xml ]]; then
             echo "⚠️ XML-иконка (адаптивная) — пропускаем"
           else
-            EXT="${ICON_PATH##*.}"
-            EXT=$(printf '%s' "$EXT" | tr '[:upper:]' '[:lower:]')
+            EXT=$(printf '%s' "${ICON_PATH##*.}" | tr '[:upper:]' '[:lower:]')
             case "$EXT" in
               png|webp|jpg|jpeg)
                 ICON_EXT="$EXT"
@@ -234,7 +311,7 @@ jobs:
                     rm -f "$ICON_FILENAME"; ICON_FILENAME=""
                   fi
                 else
-                  echo "⚠️ Не удалось извлечь файл"
+                  echo "⚠️ Не удалось извлечь иконку"
                   rm -f "$ICON_FILENAME"; ICON_FILENAME=""
                 fi
                 ;;
@@ -251,7 +328,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       # ============================================================
-      # 6. Создание релиза, если его нет
+      # 6. Релиз
       # ============================================================
       - name: Ensure release exists
         env:
@@ -282,7 +359,7 @@ jobs:
           echo "✅ APK загружен: $ASSET_NAME"
 
       # ============================================================
-      # 8. Загрузка иконки + удаление старых -icon.* ассетов
+      # 8. Загрузка иконки + удаление старых -icon.*
       # ============================================================
       - name: Upload Icon
         if: steps.extract_icon.outputs.icon_extracted == 'true'
@@ -300,7 +377,6 @@ jobs:
           mv "$ICON_FILENAME" "$ICON_ASSET_NAME"
           gh release upload "$TAG" "$ICON_ASSET_NAME" --repo "$REPO" --clobber
 
-          # Удаляем устаревшие иконки с другим расширением (например, старый битый .png)
           OLD=$(gh release view "$TAG" --repo "$REPO" --json assets \
                 --jq '.assets[].name' | grep -F "${BASE_NAME}-icon." || true)
           for old in $OLD; do
@@ -314,7 +390,7 @@ jobs:
           echo "✅ Иконка загружена: $ICON_ASSET_NAME"
 
       # ============================================================
-      # 9. Описание релиза + актуальный заголовок + JSON для Apps Script
+      # 9. Описание релиза + task_id (маркер задания)
       # ============================================================
       - name: Update Release description
         env:
@@ -325,6 +401,8 @@ jobs:
           VERSION: ${{ github.event.client_payload.version }}
           DATE: ${{ github.event.client_payload.date }}
           SOURCE_PAGE: ${{ github.event.client_payload.sourcePageUrl }}
+          SOURCE_TYPE: ${{ github.event.client_payload.sourceType }}
+          TASK_ID: ${{ github.event.client_payload.taskId }}
           REPO: ${{ github.repository }}
           PACKAGE_NAME: ${{ steps.apk_info.outputs.package_name }}
           VERSION_CODE: ${{ steps.apk_info.outputs.version_code }}
@@ -334,7 +412,6 @@ jobs:
           ABI: ${{ steps.apk_info.outputs.abi }}
           APP_LABEL: ${{ steps.apk_info.outputs.app_label }}
         run: |
-          # Если новая иконка не извлеклась — переиспользуем уже лежащую в релизе
           if [ -z "${ICON_URL:-}" ]; then
             BASE_NAME="${ASSET_NAME%.apk}"
             EXISTING=$(gh release view "$TAG" --repo "$REPO" --json assets \
@@ -347,8 +424,11 @@ jobs:
             fi
           fi
 
-          # JSON собираем через jq — корректное экранирование любых кавычек/символов
+          MIRRORED_AT=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+
           jq -n \
+            --arg task_id         "$TASK_ID" \
+            --arg mirrored_at     "$MIRRORED_AT" \
             --arg package_name    "$PACKAGE_NAME" \
             --arg version_code    "$VERSION_CODE" \
             --arg version_name    "$VERSION_NAME" \
@@ -360,11 +440,13 @@ jobs:
             --arg file_size_bytes "$FILE_SIZE_BYTES" \
             --arg icon_url        "$ICON_URL" \
             --arg source_page     "$SOURCE_PAGE" \
+            --arg source_type     "$SOURCE_TYPE" \
             --arg mirror_date     "$DATE" \
-            '{package_name:$package_name, version_code:$version_code, version_name:$version_name,
+            '{task_id:$task_id, mirrored_at:$mirrored_at,
+              package_name:$package_name, version_code:$version_code, version_name:$version_name,
               min_sdk:$min_sdk, target_sdk:$target_sdk, abi:$abi, app_label:$app_label,
               file_size:$file_size, file_size_bytes:$file_size_bytes, icon_url:$icon_url,
-              source_page:$source_page, mirror_date:$mirror_date}' > meta.json
+              source_page:$source_page, source_type:$source_type, mirror_date:$mirror_date}' > meta.json
 
           if [ -n "$ICON_URL" ]; then
             ICON_MD="![Иконка]($ICON_URL)"
@@ -397,15 +479,16 @@ jobs:
             --title "$APP_NAME — v.$VERSION" \
             --notes-file release_body.md
 
-          echo "✅ Описание и заголовок релиза обновлены"
+          echo "✅ Описание и заголовок обновлены. task_id=$TASK_ID"
 
       # ============================================================
-      # 10. Итоговая сводка
+      # 10. Сводка
       # ============================================================
       - name: Final summary
         env:
           APP_NAME: ${{ github.event.client_payload.appName }}
           TAG: ${{ github.event.client_payload.tag }}
+          TASK_ID: ${{ github.event.client_payload.taskId }}
           PACKAGE_NAME: ${{ steps.apk_info.outputs.package_name }}
           VERSION_NAME: ${{ steps.apk_info.outputs.version_name }}
           VERSION_CODE: ${{ steps.apk_info.outputs.version_code }}
@@ -416,6 +499,7 @@ jobs:
           echo "========================================"
           echo "📱 Приложение: $APP_NAME"
           echo "🏷️  Тег: $TAG"
+          echo "🔑 task_id: $TASK_ID"
           echo "📦 Package: $PACKAGE_NAME"
           echo "🔢 Version: $VERSION_NAME (code: $VERSION_CODE)"
           echo "🎨 Иконка загружена: $ICON_DONE"
