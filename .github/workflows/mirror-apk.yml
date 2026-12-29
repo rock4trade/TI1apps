@@ -11,15 +11,24 @@ jobs:
       contents: write
 
     steps:
+      # ============================================================
+      # 1. Клонирование репозитория
+      # ============================================================
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install aapt (Android Asset Packaging Tool)
+      # ============================================================
+      # 2. Установка aapt (Android Asset Packaging Tool)
+      # ============================================================
+      - name: Install aapt
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq aapt
           echo "✅ aapt установлен: $(aapt version | head -n 1)"
 
+      # ============================================================
+      # 3. Скачивание APK с повторными попытками
+      # ============================================================
       - name: Download APK
         run: |
           echo "Скачиваем файл: ${{ github.event.client_payload.url }}"
@@ -29,7 +38,7 @@ jobs:
           
           for i in 1 2 3; do
             echo "Попытка $i..."
-            curl -L --retry 2 --retry-delay 3 --connect-timeout 30 --max-time 300 \
+            curl -L --retry 2 --retry-delay 3 --connect-timeout 30 --max-time 600 \
               -A "$USER_AGENT" \
               -e "${{ github.event.client_payload.sourcePageUrl }}" \
               -o temp.apk "${{ github.event.client_payload.url }}" && break
@@ -49,6 +58,9 @@ jobs:
           echo "FILE_SIZE_BYTES=$FILE_SIZE_BYTES" >> $GITHUB_ENV
           echo "FILE_SIZE_HR=$FILE_SIZE_HR" >> $GITHUB_ENV
 
+      # ============================================================
+      # 4. Извлечение метаданных APK
+      # ============================================================
       - name: Extract APK metadata
         id: apk_info
         run: |
@@ -70,47 +82,89 @@ jobs:
             exit 0
           fi
           
-          # === ИСПРАВЛЕННЫЙ ПАРСИНГ: используем awk вместо sed для надежности ===
+          # Основные метаданные через надёжный awk
           PACKAGE_LINE=$(echo "$APK_DUMP" | grep "^package:" | head -n 1)
-          echo "🔍 Отладка package line: $PACKAGE_LINE"
-          
-          # awk надёжнее: разделяем по name=' и берём первое значение до '
           PACKAGE_NAME=$(echo "$PACKAGE_LINE" | awk -F"name='" '{print $2}' | awk -F"'" '{print $1}')
           VERSION_CODE=$(echo "$PACKAGE_LINE" | awk -F"versionCode='" '{print $2}' | awk -F"'" '{print $1}')
           VERSION_NAME=$(echo "$PACKAGE_LINE" | awk -F"versionName='" '{print $2}' | awk -F"'" '{print $1}')
           
-          # min_sdk и target_sdk
           MIN_SDK=$(echo "$APK_DUMP" | grep "sdkVersion:" | head -n 1 | sed "s/sdkVersion:'\([^']*\)'/\1/")
           TARGET_SDK=$(echo "$APK_DUMP" | grep "targetSdkVersion:" | head -n 1 | sed "s/targetSdkVersion:'\([^']*\)'/\1/")
           
-          # ABI (архитектуры)
           ABI=$(echo "$APK_DUMP" | grep "native-code:" | head -n 1 | sed "s/native-code: //" | tr -d "'" | tr ' ' ',' || true)
           if [ -z "$ABI" ]; then ABI="universal"; fi
           
-          # Название приложения из манифеста
           APP_LABEL=$(echo "$APK_DUMP" | grep "application-label:" | head -n 1 | sed "s/application-label:'\([^']*\)'/\1/")
-          if [ -z "$APP_LABEL" ]; then
-            APP_LABEL="${{ github.event.client_payload.appName }}"
+          if [ -z "$APP_LABEL" ]; then APP_LABEL="${{ github.event.client_payload.appName }}"; fi
+          
+          # === МНОГОСТУПЕНЧАТЫЙ ПОИСК ИКОНКИ ===
+          ICON_PATH=""
+          
+          echo "=== Шаг 1: Поиск через unzip (обычные растровые иконки) ==="
+          RASTER_ICON=$(unzip -l temp.apk 2>/dev/null | \
+            grep -iE "res/mipmap-[^/]+/(ic_launcher|ic_launcher_round)\.(png|webp|jpg)" | \
+            grep -v "anydpi" | \
+            sort -k1 -nr | \
+            head -n 1 | \
+            awk '{print $4}')
+          
+          if [ -n "$RASTER_ICON" ]; then
+            ICON_PATH="$RASTER_ICON"
+            echo "✅ Найден raстровый ic_launcher: $ICON_PATH"
           fi
           
-          # === ИСПРАВЛЕННЫЙ ПОИСК ИКОНКИ: убираем фильтр по расширениям ===
-          echo "=== Поиск иконок ==="
-          ALL_ICONS=$(echo "$APK_DUMP" | grep "application-icon-" || echo "")
-          if [ -n "$ALL_ICONS" ]; then
-            echo "Найденные иконки:"
-            echo "$ALL_ICONS"
-            # Берём самую большую (сортируем по числу после "icon-")
-            ICON_PATH=$(echo "$ALL_ICONS" | sort -t'-' -k3 -nr | head -n 1 | sed "s/.*'\([^']*\)'.*/\1/")
-          fi
-          
-          # === FALLBACK: если aapt не нашёл иконку, ищем через unzip ===
           if [ -z "$ICON_PATH" ]; then
-            echo "⚠️ aapt не нашёл иконок, пробуем через unzip..."
-            # Ищем иконки с типичными именами (ic_launcher, app_icon и т.д.)
-            ICON_PATH=$(unzip -l temp.apk 2>/dev/null | grep -iE "(ic_launcher|app_icon|icon)\.(png|webp|jpg|jpeg)" | sort -k4 | tail -n 1 | awk '{print $4}')
-            if [ -n "$ICON_PATH" ]; then
-              echo "✅ Найдена через unzip: $ICON_PATH"
+            echo "=== Шаг 2: Поиск foreground адаптивной иконки ==="
+            FOREGROUND=$(unzip -l temp.apk 2>/dev/null | \
+              grep -E "res/[^/]+/ic_launcher_foreground\.(png|webp)" | \
+              grep -v "anydpi" | \
+              sort -k1 -nr | \
+              head -n 1 | \
+              awk '{print $4}')
+            
+            if [ -n "$FOREGROUND" ]; then
+              ICON_PATH="$FOREGROUND"
+              echo "✅ Найден foreground: $ICON_PATH"
             fi
+          fi
+          
+          if [ -z "$ICON_PATH" ]; then
+            echo "=== Шаг 3: Поиск через aapt (без XML и anydpi) ==="
+            ALL_ICONS=$(echo "$APK_DUMP" | grep "application-icon-" || echo "")
+            
+            if [ -n "$ALL_ICONS" ]; then
+              RASTER_FROM_AAPT=$(echo "$ALL_ICONS" | \
+                grep -v "\.xml'" | \
+                grep -v "anydpi" | \
+                sort -t'-' -k3 -nr | \
+                head -n 1 | \
+                sed "s/.*'\([^']*\)'.*/\1/")
+              
+              if [ -n "$RASTER_FROM_AAPT" ]; then
+                ICON_PATH="$RASTER_FROM_AAPT"
+                echo "✅ Найден через aapt: $ICON_PATH"
+              fi
+            fi
+          fi
+          
+          if [ -z "$ICON_PATH" ]; then
+            echo "=== Шаг 4: Fallback - любые изображения в res/ ==="
+            ANY_IMAGE=$(unzip -l temp.apk 2>/dev/null | \
+              grep -iE "res/(mipmap|drawable)[^/]*/[^/]+\.(png|webp|jpg)" | \
+              grep -v "anydpi" | \
+              grep -v "xml" | \
+              sort -k1 -nr | \
+              head -n 1 | \
+              awk '{print $4}')
+            
+            if [ -n "$ANY_IMAGE" ]; then
+              ICON_PATH="$ANY_IMAGE"
+              echo "✅ Fallback сработал: $ICON_PATH"
+            fi
+          fi
+          
+          if [ -z "$ICON_PATH" ]; then
+            echo "❌ Растровая иконка не найдена"
           fi
           
           echo "📦 package_name: $PACKAGE_NAME"
@@ -132,41 +186,56 @@ jobs:
           echo "icon_path=$ICON_PATH" >> $GITHUB_OUTPUT
           echo "apk_valid=true" >> $GITHUB_OUTPUT
 
+      # ============================================================
+      # 5. Извлечение иконки из APK
+      # ============================================================
       - name: Extract icon from APK
         id: extract_icon
         run: |
           ICON_PATH="${{ steps.apk_info.outputs.icon_path }}"
           ICON_EXTRACTED=false
-          ICON_EXT="png"
+          ICON_EXT=""
           ICON_FILENAME=""
           
-          if [ -n "$ICON_PATH" ]; then
-            ICON_EXT="${ICON_PATH##*.}"
-            # Если расширение не похоже на изображение, предполагаем png
-            if [ "$ICON_EXT" != "png" ] && [ "$ICON_EXT" != "webp" ] && [ "$ICON_EXT" != "jpg" ] && [ "$ICON_EXT" != "jpeg" ]; then
-              ICON_EXT="png"
-            fi
-            ICON_FILENAME="icon_extracted.${ICON_EXT}"
-            echo "Извлекаем иконку: $ICON_PATH (формат: $ICON_EXT)"
-            unzip -p temp.apk "$ICON_PATH" > "$ICON_FILENAME" 2>/dev/null || true
-            
-            if [ -s "$ICON_FILENAME" ]; then
-              ICON_EXTRACTED=true
-              ICON_SIZE=$(stat -c%s "$ICON_FILENAME" 2>/dev/null || stat -f%z "$ICON_FILENAME")
-              echo "✅ Иконка извлечена ($ICON_SIZE байт)"
-            else
-              echo "⚠️ Не удалось извлечь иконку"
-              rm -f "$ICON_FILENAME"
-              ICON_FILENAME=""
-            fi
+          if [ -z "$ICON_PATH" ]; then
+            echo "⚠️ Путь к иконке не найден. Пропускаем."
+          elif [[ "$ICON_PATH" == *.xml ]]; then
+            echo "⚠️ Найдена только XML-иконка (адаптивная), пропускаем."
           else
-            echo "⚠️ Путь к иконке не найден в APK"
+            ICON_EXT="${ICON_PATH##*.}"
+            if [ "$ICON_EXT" != "png" ] && [ "$ICON_EXT" != "webp" ] && [ "$ICON_EXT" != "jpg" ] && [ "$ICON_EXT" != "jpeg" ]; then
+              echo "⚠️ Неизвестное расширение '$ICON_EXT', пропускаем"
+            else
+              ICON_FILENAME="icon_extracted.${ICON_EXT}"
+              echo "Извлекаем иконку: $ICON_PATH (формат: $ICON_EXT)"
+              unzip -p temp.apk "$ICON_PATH" > "$ICON_FILENAME" 2>/dev/null || true
+              
+              if [ -s "$ICON_FILENAME" ]; then
+                FILE_TYPE=$(file -b "$ICON_FILENAME" | head -c 30)
+                if echo "$FILE_TYPE" | grep -qiE "PNG|JPEG|WebP|RIFF|image"; then
+                  ICON_EXTRACTED=true
+                  ICON_SIZE=$(stat -c%s "$ICON_FILENAME" 2>/dev/null || stat -f%z "$ICON_FILENAME")
+                  echo "✅ Иконка извлечена ($ICON_SIZE байт, тип: $FILE_TYPE)"
+                else
+                  echo "⚠️ Файл не похож на изображение (тип: $FILE_TYPE), удаляем"
+                  rm -f "$ICON_FILENAME"
+                  ICON_FILENAME=""
+                fi
+              else
+                echo "⚠️ Не удалось извлечь иконку"
+                rm -f "$ICON_FILENAME"
+                ICON_FILENAME=""
+              fi
+            fi
           fi
           
           echo "icon_extracted=$ICON_EXTRACTED" >> $GITHUB_OUTPUT
-          echo "icon_ext=$ICON_EXT" >> $GITHUB_OUTPUT
-          echo "icon_filename=$ICON_FILENAME" >> $GITHUB_OUTPUT
+          echo "icon_ext=${ICON_EXT:-png}" >> $GITHUB_OUTPUT
+          echo "icon_filename=${ICON_FILENAME:-}" >> $GITHUB_OUTPUT
 
+      # ============================================================
+      # 6. Создание релиза, если его нет
+      # ============================================================
       - name: Check if Release exists, create if not
         run: |
           gh release view ${{ github.event.client_payload.tag }} --repo ${{ github.repository }} || \
@@ -178,6 +247,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # ============================================================
+      # 7. Загрузка APK в релиз
+      # ============================================================
       - name: Upload APK to Release
         run: |
           mv temp.apk "${{ github.event.client_payload.assetName }}"
@@ -187,6 +259,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # ============================================================
+      # 8. Загрузка иконки в релиз (как отдельный asset)
+      # ============================================================
       - name: Upload Icon to Release
         if: steps.extract_icon.outputs.icon_extracted == 'true'
         run: |
@@ -210,6 +285,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # ============================================================
+      # 9. Обновление описания релиза (с JSON-блоком для машины)
+      # ============================================================
       - name: Update Release description with metadata
         run: |
           ICON_URL="${ICON_URL:-}"
@@ -270,6 +348,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # ============================================================
+      # 10. Финальная сводка
+      # ============================================================
       - name: Final summary
         run: |
           echo "========================================"
@@ -281,4 +362,7 @@ jobs:
           echo "🔢 Version: ${{ steps.apk_info.outputs.version_name }} (code: ${{ steps.apk_info.outputs.version_code }})"
           echo "🎨 Иконка загружена: ${{ steps.extract_icon.outputs.icon_extracted }}"
           echo "📏 Размер: ${{ env.FILE_SIZE_HR }}"
+          if [ -n "$ICON_URL" ]; then
+            echo "🖼️  URL иконки: $ICON_URL"
+          fi
           echo "========================================"
