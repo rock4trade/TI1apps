@@ -28,7 +28,7 @@ jobs:
           echo "✅ aapt установлен: $(aapt version | head -n 1)"
 
       # ============================================================
-      # 3. Скачивание APK С ДОКАЧКОЙ (прогресс не теряется)
+      # 3. Скачивание APK: докачка, лимит попыток, быстрый выход
       # ============================================================
       - name: Download APK (resume)
         env:
@@ -51,31 +51,56 @@ jobs:
           echo "Поддержка докачки: $CAN_RESUME"
           echo ""
 
-          DEADLINE=$((SECONDS + 3000))   # общий бюджет 50 минут
+          MAX_ATTEMPTS=8                  # жёсткий лимит попыток
+          DEADLINE=$((SECONDS + 2400))    # общий бюджет 40 минут
           ATTEMPT=0
+          BAD_CONTENT=0                   # сколько раз пришёл не-APK
           OK=false
 
-          while [ $SECONDS -lt $DEADLINE ]; do
+          # Проверка: это целый APK?
+          # unzip -t: 0 = чисто, 1 = warning (выравнивание/extra bytes) — тоже годно.
+          # Если unzip всё же ругается сильнее — проверяем через aapt.
+          verify_apk() {
+            [ -s temp.apk ] || return 1
+            [ "$(head -c 2 temp.apk)" = "PK" ] || return 1
+            unzip -t temp.apk >/dev/null 2>&1
+            Z=$?
+            if [ "$Z" -le 1 ]; then return 0; fi
+            if aapt dump badging temp.apk 2>/dev/null | grep -q '^package:'; then
+              echo "   ℹ️ unzip -t вернул $Z, но aapt читает APK — принимаем"
+              return 0
+            fi
+            return 1
+          }
+
+          while [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ] && [ $SECONDS -lt $DEADLINE ]; do
             ATTEMPT=$((ATTEMPT + 1))
 
-            # Уже целый архив?
-            if [ -s temp.apk ] && unzip -t temp.apk >/dev/null 2>&1; then
-              OK=true; break
-            fi
+            if verify_apk; then OK=true; break; fi
 
             HAVE=0
             [ -f temp.apk ] && HAVE=$(stat -c%s temp.apk)
 
-            # Размер совпал с Content-Length — принимаем
+            # Размер совпал с Content-Length и это ZIP — принимаем
             if [ "$EXPECTED" -gt 0 ] && [ "$HAVE" -eq "$EXPECTED" ] && [ "$HAVE" -gt 0 ]; then
-              echo "ℹ️ Размер совпадает с Content-Length — принимаем файл"
-              OK=true; break
+              if [ "$(head -c 2 temp.apk)" = "PK" ]; then
+                echo "ℹ️ Размер совпадает с Content-Length — принимаем файл"
+                OK=true; break
+              fi
             fi
 
-            # В файле не ZIP (HTML-страница ошибки) — сброс
+            # Пришёл не ZIP — HTML/заглушка/антибот. Качать заново бессмысленно.
             if [ "$HAVE" -gt 0 ] && [ "$(head -c 2 temp.apk)" != "PK" ]; then
-              echo "⚠️ В файле не ZIP — сбрасываем"
+              BAD_CONTENT=$((BAD_CONTENT + 1))
+              echo "⚠️ В файле не ZIP (попытка $ATTEMPT, всего $BAD_CONTENT). Первые 300 байт:"
+              head -c 300 temp.apk | tr -d '\0'; echo ""
               rm -f temp.apk; HAVE=0
+              if [ "$BAD_CONTENT" -ge 3 ]; then
+                echo "❌ Сайт отдаёт не APK (HTML/антибот/файл перемещён). Прекращаем."
+                exit 1
+              fi
+              sleep 5
+              continue
             fi
 
             # Файл больше ожидаемого — битый, сброс
@@ -85,14 +110,14 @@ jobs:
             fi
 
             if [ "$HAVE" -gt 0 ] && [ "$CAN_RESUME" != "no" ]; then
-              echo "── Попытка $ATTEMPT: ДОКАЧКА с $HAVE байт ──"
+              echo "── Попытка $ATTEMPT/$MAX_ATTEMPTS: ДОКАЧКА с $HAVE байт ──"
               CODE=$(curl -sS -L --fail -C - \
                 --connect-timeout 30 --max-time 600 \
                 --speed-limit 5120 --speed-time 60 \
                 -A "$UA" -e "$SOURCE_PAGE" \
                 -w '%{http_code}' -o temp.apk "$APK_URL" 2>curl_err.txt)
             else
-              echo "── Попытка $ATTEMPT: с начала ──"
+              echo "── Попытка $ATTEMPT/$MAX_ATTEMPTS: с начала ──"
               CODE=$(curl -sS -L --fail \
                 --connect-timeout 30 --max-time 600 \
                 --speed-limit 5120 --speed-time 60 \
@@ -106,27 +131,26 @@ jobs:
             echo "   rc=$RC http=$CODE | в файле: $NOW байт"
             [ -s curl_err.txt ] && sed 's/^/   curl: /' curl_err.txt
 
-            # Полная проверка целостности ZIP
-            if [ -s temp.apk ] && unzip -t temp.apk >/dev/null 2>&1; then
-              OK=true; break
-            fi
+            if verify_apk; then OK=true; break; fi
 
-            # Сервер не умеет byte ranges — только заново
+            # Сервер не умеет byte ranges
             if [ "$RC" -eq 33 ]; then
-              echo "   ↻ Сервер не поддерживает докачку — начинаем с нуля"
+              echo "   ↻ Сервер не поддерживает докачку"
               CAN_RESUME=no
+              if verify_apk; then OK=true; break; fi
               rm -f temp.apk
               continue
             fi
 
-            # 416 Range Not Satisfiable — файл полный либо битый
+            # 416 Range Not Satisfiable
             if [ "$CODE" = "416" ]; then
+              if verify_apk; then OK=true; break; fi
               echo "   ↻ 416 — сбрасываем файл"
               rm -f temp.apk
               continue
             fi
 
-            # Остальные HTTP-ошибки (403/404/5xx)
+            # HTTP-ошибки (403/404/5xx)
             if [ "$RC" -eq 22 ]; then
               echo "   ⏸ HTTP $CODE — пауза 10 с"
               sleep 10
@@ -144,7 +168,7 @@ jobs:
           done
 
           if [ "$OK" != true ]; then
-            echo "❌ APK не скачан целиком за отведённое время (попыток: $ATTEMPT)"
+            echo "❌ APK не скачан целиком (попыток: $ATTEMPT)"
             exit 1
           fi
 
@@ -157,7 +181,7 @@ jobs:
           echo "FILE_SIZE_HR=$FILE_SIZE_HR" >> "$GITHUB_ENV"
 
       # ============================================================
-      # 4. Метаданные + поиск иконки
+      # 4. Метаданные + поиск иконки (6 стратегий)
       # ============================================================
       - name: Extract APK metadata
         id: apk_info
@@ -390,7 +414,7 @@ jobs:
           echo "✅ Иконка загружена: $ICON_ASSET_NAME"
 
       # ============================================================
-      # 9. Описание релиза + task_id (маркер задания)
+      # 9. Описание релиза + актуальный заголовок + task_id
       # ============================================================
       - name: Update Release description
         env:
