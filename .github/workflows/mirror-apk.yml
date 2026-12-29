@@ -14,14 +14,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download APK (с повторными попытками)
+      - name: Install aapt (Android Asset Packaging Tool)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq aapt
+          echo "✅ aapt установлен: $(aapt version | head -n 1)"
+
+      - name: Download APK
         run: |
           echo "Скачиваем файл: ${{ github.event.client_payload.url }}"
-          echo "Referer (страница): ${{ github.event.client_payload.sourcePageUrl }}"
+          echo "Referer: ${{ github.event.client_payload.sourcePageUrl }}"
           
           USER_AGENT="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
           
-          # Скачиваем с повторными попытками и таймаутами
           for i in 1 2 3; do
             echo "Попытка $i..."
             curl -L --retry 2 --retry-delay 3 --connect-timeout 30 --max-time 300 \
@@ -37,8 +42,99 @@ jobs:
             exit 1
           fi
           
-          FILE_SIZE=$(ls -lh temp.apk | awk '{print $5}')
-          echo "✅ Успешно скачано. Размер: $FILE_SIZE"
+          FILE_SIZE_BYTES=$(stat -c%s "temp.apk" 2>/dev/null || stat -f%z "temp.apk")
+          FILE_SIZE_HR=$(ls -lh temp.apk | awk '{print $5}')
+          echo "✅ Скачано: $FILE_SIZE_HR ($FILE_SIZE_BYTES байт)"
+          
+          echo "FILE_SIZE_BYTES=$FILE_SIZE_BYTES" >> $GITHUB_ENV
+          echo "FILE_SIZE_HR=$FILE_SIZE_HR" >> $GITHUB_ENV
+
+      - name: Extract APK metadata
+        id: apk_info
+        run: |
+          echo "=== Извлечение метаданных ==="
+          
+          APK_DUMP=$(aapt dump badging temp.apk 2>/dev/null || echo "")
+          
+          if [ -z "$APK_DUMP" ]; then
+            echo "⚠️ aapt не смог прочитать APK, используем базовые данные"
+            echo "package_name=unknown" >> $GITHUB_OUTPUT
+            echo "version_code=0" >> $GITHUB_OUTPUT
+            echo "version_name=${{ github.event.client_payload.version }}" >> $GITHUB_OUTPUT
+            echo "min_sdk=0" >> $GITHUB_OUTPUT
+            echo "target_sdk=0" >> $GITHUB_OUTPUT
+            echo "abi=universal" >> $GITHUB_OUTPUT
+            echo "app_label=${{ github.event.client_payload.appName }}" >> $GITHUB_OUTPUT
+            echo "icon_path=" >> $GITHUB_OUTPUT
+            echo "apk_valid=false" >> $GITHUB_OUTPUT
+            exit 0
+          fi
+          
+          # package_name, version_code, version_name
+          PACKAGE_LINE=$(echo "$APK_DUMP" | grep "^package:" | head -n 1)
+          PACKAGE_NAME=$(echo "$PACKAGE_LINE" | sed -n "s/.*name='\([^']*\)'.*/\1/p")
+          VERSION_CODE=$(echo "$PACKAGE_LINE" | sed -n "s/.*versionCode='\([^']*\)'.*/\1/p")
+          VERSION_NAME=$(echo "$PACKAGE_LINE" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          
+          # min_sdk и target_sdk
+          MIN_SDK=$(echo "$APK_DUMP" | grep "sdkVersion:" | head -n 1 | sed "s/sdkVersion:'\([^']*\)'/\1/")
+          TARGET_SDK=$(echo "$APK_DUMP" | grep "targetSdkVersion:" | head -n 1 | sed "s/targetSdkVersion:'\([^']*\)'/\1/")
+          
+          # ABI (архитектуры)
+          ABI=$(echo "$APK_DUMP" | grep "native-code:" | head -n 1 | sed "s/native-code: //" | tr -d "'" | tr ' ' ',' || echo "")
+          if [ -z "$ABI" ]; then ABI="universal"; fi
+          
+          # Название приложения (application-label)
+          APP_LABEL=$(echo "$APK_DUMP" | grep "application-label:" | head -n 1 | sed "s/application-label:'\([^']*\)'/\1/")
+          if [ -z "$APP_LABEL" ]; then
+            APP_LABEL="${{ github.event.client_payload.appName }}"
+          fi
+          
+          # Иконка: берём самое большое разрешение (сортировка по числу в конце имени)
+          ICON_PATH=$(echo "$APK_DUMP" | grep "application-icon-" | sort -t'-' -k3 -nr | head -n 1 | sed "s/.*'\([^']*\)'.*/\1/")
+          
+          echo "📦 package_name: $PACKAGE_NAME"
+          echo "📦 version_code: $VERSION_CODE"
+          echo "📦 version_name: $VERSION_NAME"
+          echo "📦 min_sdk: $MIN_SDK"
+          echo "📦 target_sdk: $TARGET_SDK"
+          echo "📦 abi: $ABI"
+          echo "📦 app_label: $APP_LABEL"
+          echo "🎨 icon_path: $ICON_PATH"
+          
+          echo "package_name=$PACKAGE_NAME" >> $GITHUB_OUTPUT
+          echo "version_code=$VERSION_CODE" >> $GITHUB_OUTPUT
+          echo "version_name=$VERSION_NAME" >> $GITHUB_OUTPUT
+          echo "min_sdk=$MIN_SDK" >> $GITHUB_OUTPUT
+          echo "target_sdk=$TARGET_SDK" >> $GITHUB_OUTPUT
+          echo "abi=$ABI" >> $GITHUB_OUTPUT
+          echo "app_label=$APP_LABEL" >> $GITHUB_OUTPUT
+          echo "icon_path=$ICON_PATH" >> $GITHUB_OUTPUT
+          echo "apk_valid=true" >> $GITHUB_OUTPUT
+
+      - name: Extract icon from APK
+        id: extract_icon
+        run: |
+          ICON_PATH="${{ steps.apk_info.outputs.icon_path }}"
+          ICON_EXTRACTED=false
+          
+          if [ -n "$ICON_PATH" ]; then
+            echo "Извлекаем иконку: $ICON_PATH"
+            unzip -p temp.apk "$ICON_PATH" > icon_extracted.png 2>/dev/null || true
+            
+            if [ -s icon_extracted.png ]; then
+              ICON_EXTRACTED=true
+              ICON_SIZE=$(stat -c%s "icon_extracted.png" 2>/dev/null || stat -f%z "icon_extracted.png")
+              echo "✅ Иконка извлечена ($ICON_SIZE байт)"
+            else
+              echo "⚠️ Не удалось извлечь иконку"
+              rm -f icon_extracted.png
+            fi
+          else
+            echo "⚠️ Путь к иконке не найден в манифесте"
+          fi
+          
+          echo "icon_extracted=$ICON_EXTRACTED" >> $GITHUB_OUTPUT
 
       - name: Check if Release exists, create if not
         run: |
@@ -46,10 +142,7 @@ jobs:
           gh release create ${{ github.event.client_payload.tag }} \
             --repo ${{ github.repository }} \
             --title "${{ github.event.client_payload.appName }} — v.${{ github.event.client_payload.version }}" \
-            --notes "Автоматическое зеркало APK: ${{ github.event.client_payload.appName }}
-          Версия: ${{ github.event.client_payload.version }}
-          Дата: ${{ github.event.client_payload.date }}
-          Исходная страница: ${{ github.event.client_payload.sourcePageUrl }}" \
+            --notes "Релиз создаётся, описание будет обновлено..." \
             --prerelease
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -63,15 +156,110 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Notify Google Apps Script (Success)
+      - name: Upload Icon to Release
+        if: steps.extract_icon.outputs.icon_extracted == 'true'
         run: |
-          FINAL_URL="https://github.com/${{ github.repository }}/releases/download/${{ github.event.client_payload.tag }}/${{ github.event.client_payload.assetName }}"
+          # Формируем имя иконки: {tag}-icon.png
+          ICON_ASSET_NAME="${{ github.event.client_payload.assetName%.apk }}-icon.png"
+          mv icon_extracted.png "$ICON_ASSET_NAME"
           
-          echo "=== Отправка вебхука в Google Apps Script ==="
-          echo "Данные: row=${{ github.event.client_payload.row }}, url=$FINAL_URL"
+          gh release upload ${{ github.event.client_payload.tag }} "$ICON_ASSET_NAME" \
+            --repo ${{ github.repository }} \
+            --clobber
           
-          curl -s -L -w "\n\n--- Итоговый HTTP Code ответа от Google: %{http_code} ---\n" -X POST \
-            -H "Content-Type: application/json" \
-            -d "{\"row\": \"${{ github.event.client_payload.row }}\", \"url\": \"$FINAL_URL\", \"secret\": \"${{ secrets.GAS_WEBHOOK_SECRET }}\"}" \
-            "${{ secrets.GAS_WEBHOOK_URL }}" || true
-            
+          echo "ICON_ASSET_NAME=$ICON_ASSET_NAME" >> $GITHUB_ENV
+          echo "ICON_URL=https://github.com/${{ github.repository }}/releases/download/${{ github.event.client_payload.tag }}/$ICON_ASSET_NAME" >> $GITHUB_ENV
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update Release description with metadata
+        run: |
+          # URL иконки (если она была загружена)
+          ICON_URL="${ICON_URL:-}"
+          
+          # Используем EOF с одинарным кавычками, чтобы не было проблем с символами
+          cat > release_body.md << 'ENDOFBODY'
+          Автоматическое зеркало APK: APP_NAME_PLACEHOLDER
+          **Версия:** VERSION_PLACEHOLDER
+          **Дата обновления:** DATE_PLACEHOLDER
+          **Исходная страница:** SOURCE_PAGE_PLACEHOLDER
+          
+          ## 📋 Технические характеристики
+          - **Package name:** `PACKAGE_NAME_PLACEHOLDER`
+          - **Version name:** `VERSION_NAME_PLACEHOLDER`
+          - **Version code:** `VERSION_CODE_PLACEHOLDER`
+          - **Min SDK:** `MIN_SDK_PLACEHOLDER`
+          - **Target SDK:** `TARGET_SDK_PLACEHOLDER`
+          - **Архитектуры (ABI):** `ABI_PLACEHOLDER`
+          - **Размер файла:** `FILE_SIZE_PLACEHOLDER`
+          - **Иконка:** ICON_URL_PLACEHOLDER
+          
+          ---
+          <details>
+          <summary>🤖 Машинно-читаемые метаданные (JSON)</summary>
+          
+          ```json
+          {
+            "package_name": "PACKAGE_NAME_PLACEHOLDER",
+            "version_code": "VERSION_CODE_PLACEHOLDER",
+            "version_name": "VERSION_NAME_PLACEHOLDER",
+            "min_sdk": "MIN_SDK_PLACEHOLDER",
+            "target_sdk": "TARGET_SDK_PLACEHOLDER",
+            "abi": "ABI_PLACEHOLDER",
+            "app_label": "APP_LABEL_PLACEHOLDER",
+            "file_size": "FILE_SIZE_PLACEHOLDER",
+            "file_size_bytes": "FILE_SIZE_BYTES_PLACEHOLDER",
+            "icon_url": "ICON_URL_PLACEHOLDER",
+            "source_page": "SOURCE_PAGE_PLACEHOLDER",
+            "mirror_date": "DATE_PLACEHOLDER"
+          }
+          ```
+          
+          </details>
+          ENDOFBODY
+          
+          # Формируем текст для иконки
+          if [ -n "$ICON_URL" ]; then
+            ICON_TEXT="![icon]($ICON_URL)"
+          else
+            ICON_TEXT="Не извлечена"
+          fi
+          
+          # Подставляем плейсхолдеры реальными значениями
+          sed -i "s|APP_NAME_PLACEHOLDER|${{ github.event.client_payload.appName }}|g" release_body.md
+          sed -i "s|VERSION_PLACEHOLDER|${{ github.event.client_payload.version }}|g" release_body.md
+          sed -i "s|DATE_PLACEHOLDER|${{ github.event.client_payload.date }}|g" release_body.md
+          sed -i "s|SOURCE_PAGE_PLACEHOLDER|${{ github.event.client_payload.sourcePageUrl }}|g" release_body.md
+          sed -i "s|PACKAGE_NAME_PLACEHOLDER|${{ steps.apk_info.outputs.package_name }}|g" release_body.md
+          sed -i "s|VERSION_NAME_PLACEHOLDER|${{ steps.apk_info.outputs.version_name }}|g" release_body.md
+          sed -i "s|VERSION_CODE_PLACEHOLDER|${{ steps.apk_info.outputs.version_code }}|g" release_body.md
+          sed -i "s|MIN_SDK_PLACEHOLDER|${{ steps.apk_info.outputs.min_sdk }}|g" release_body.md
+          sed -i "s|TARGET_SDK_PLACEHOLDER|${{ steps.apk_info.outputs.target_sdk }}|g" release_body.md
+          sed -i "s|ABI_PLACEHOLDER|${{ steps.apk_info.outputs.abi }}|g" release_body.md
+          sed -i "s|APP_LABEL_PLACEHOLDER|${{ steps.apk_info.outputs.app_label }}|g" release_body.md
+          sed -i "s|FILE_SIZE_PLACEHOLDER|${{ env.FILE_SIZE_HR }}|g" release_body.md
+          sed -i "s|FILE_SIZE_BYTES_PLACEHOLDER|${{ env.FILE_SIZE_BYTES }}|g" release_body.md
+          sed -i "s|ICON_URL_PLACEHOLDER|$ICON_TEXT|g" release_body.md
+          
+          # Убираем лишние отступы
+          sed -i 's/^          //' release_body.md
+          
+          # Обновляем описание релиза
+          gh release edit ${{ github.event.client_payload.tag }} \
+            --repo ${{ github.repository }} \
+            --notes-file release_body.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Final summary
+        run: |
+          echo "========================================"
+          echo "✅ ЗЕРКАЛИРОВАНИЕ ЗАВЕРШЕНО"
+          echo "========================================"
+          echo "📱 Приложение: ${{ github.event.client_payload.appName }}"
+          echo "🏷️  Тег: ${{ github.event.client_payload.tag }}"
+          echo "📦 Package: ${{ steps.apk_info.outputs.package_name }}"
+          echo "🔢 Version: ${{ steps.apk_info.outputs.version_name }} (code: ${{ steps.apk_info.outputs.version_code }})"
+          echo "🎨 Иконка: ${{ steps.extract_icon.outputs.icon_extracted }}"
+          echo "📏 Размер: ${{ env.FILE_SIZE_HR }}"
+          echo "========================================"
